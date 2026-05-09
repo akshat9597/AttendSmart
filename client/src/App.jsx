@@ -3866,16 +3866,16 @@ function SubjectCard({
     <article
       className={`overflow-hidden rounded-lg border ${statusStyles[subject.status].border} bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-soft`}
     >
-      <div className="grid gap-3 p-3 md:grid-cols-[94px_minmax(0,1fr)_166px] md:items-center">
-        <div className="flex items-stretch gap-2">
+      <div className="grid gap-2.5 p-2.5 md:grid-cols-[74px_minmax(0,1fr)_118px] md:items-center">
+        <div className="flex items-stretch gap-1.5">
           <div className={`w-1 rounded-full ${statusStyles[subject.status].bar}`} />
-          <div className="grid min-h-[82px] w-full max-w-[84px] place-items-center rounded-lg bg-[#f7f4ee] px-2 py-2.5 text-center">
+          <div className="grid min-h-[64px] w-full max-w-[66px] place-items-center rounded-lg bg-[#f7f4ee] px-1.5 py-2 text-center">
             <div>
-              <p className={`text-2xl font-extrabold ${statusStyles[subject.status].text}`}>
+              <p className={`text-lg font-extrabold ${statusStyles[subject.status].text}`}>
                 {Number(subject.attendancePercentage || 0).toFixed(1)}
               </p>
-              <div className="mx-auto mt-1 h-1 w-10 rounded-full bg-stone-300" />
-              <p className="mt-1 text-xl font-extrabold text-stone-950">
+              <div className="mx-auto mt-0.5 h-0.5 w-8 rounded-full bg-stone-300" />
+              <p className="mt-0.5 text-base font-extrabold text-stone-950">
                 {subject.requiredPercentage}
               </p>
             </div>
@@ -3883,12 +3883,12 @@ function SubjectCard({
         </div>
 
         <div className="min-w-0">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="truncate text-lg font-bold text-stone-950">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-sm font-bold text-stone-950 sm:text-base">
                 {subject.name}
               </h3>
-              <p className="mt-0.5 text-sm font-medium text-stone-700">
+              <p className="mt-0.5 text-xs font-medium text-stone-700 sm:text-sm">
                 {subject.status === "Safe"
                   ? `can miss ${subject.classesCanBunk} lecture${
                       Number(subject.classesCanBunk) === 1 ? "" : "s"
@@ -3899,88 +3899,86 @@ function SubjectCard({
                         Number(subject.classesNeeded) === 1 ? "" : "s"
                       }`}
               </p>
-              <p className="mt-2 text-xs text-stone-500">
+              <p className="mt-1.5 text-[11px] text-stone-500 sm:text-xs">
                 Att: {subject.attendedClasses}{" "}
-                <span className="mx-1 text-stone-300">|</span>
+                <span className="mx-0.5 text-stone-300">|</span>
                 Miss: {missedClasses}{" "}
-                <span className="mx-1 text-stone-300">|</span>
+                <span className="mx-0.5 text-stone-300">|</span>
                 Total: {subject.totalClasses}{" "}
-                <span className="mx-1 text-stone-300">|</span>
+                <span className="mx-0.5 text-stone-300">|</span>
                 Target: {subject.requiredPercentage}%
               </p>
             </div>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ${statusStyles[subject.status].badge}`}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${statusStyles[subject.status].badge}`}
             >
-              <StatusIcon size={12} />
+              <StatusIcon size={11} />
               {subject.status}
             </span>
           </div>
 
-          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-stone-100">
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100">
             <div
               className={`h-full rounded-full ${statusStyles[subject.status].bar}`}
               style={{ width: `${Math.min(subject.attendancePercentage, 100)}%` }}
             />
           </div>
 
-          <div className="mt-2.5 grid gap-1.5 sm:grid-cols-3">
+          <div className="mt-2 grid grid-cols-3 gap-1">
             <ActionStat
               label="Attend next"
               value={subject.classesNeeded === null ? "N/A" : subject.classesNeeded}
               hint="to be safe"
             />
             <ActionStat label="Can miss" value={subject.classesCanBunk} hint="and stay safe" />
-            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-2">
-              <p className="text-xs font-bold uppercase tracking-wide text-stone-500">
+            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-1.5">
+              <p className="text-[9px] font-bold uppercase tracking-wide text-stone-500">
                 Gap
               </p>
-              <p className={`mt-0.5 text-lg font-extrabold ${statusStyles[subject.status].text}`}>
+              <p className={`mt-0.5 text-sm font-extrabold ${statusStyles[subject.status].text}`}>
                 {subject.gap >= 0 ? "+" : ""}
                 {subject.gap.toFixed(1)}%
               </p>
-              <p className="text-xs text-stone-500">
-                from required attendance
-              </p>
+              <p className="text-[9px] text-stone-500">from target</p>
             </div>
           </div>
         </div>
 
-        <div className="grid gap-1.5 md:justify-self-end">
+        <div className="grid gap-1 md:justify-self-end">
           <button
-            className="inline-flex min-w-[132px] items-center justify-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-teal-700"
+            className="inline-flex min-w-[108px] items-center justify-center gap-1 rounded-lg bg-teal-600 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-teal-700"
             type="button"
             onClick={() => onMarkAttended(subject, true)}
           >
-            <UserCheck size={13} />
+            <UserCheck size={11} />
             Attended
           </button>
           <button
-            className="inline-flex min-w-[132px] items-center justify-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-700 transition hover:bg-stone-50"
+            className="inline-flex min-w-[108px] items-center justify-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-[10px] font-bold text-stone-700 transition hover:bg-stone-50"
             type="button"
             onClick={() => onMarkMissed(subject, false)}
           >
-            <UserMinus size={13} />
+            <UserMinus size={11} />
             Missed
           </button>
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-1">
             <button
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-stone-300 text-stone-600 transition hover:bg-stone-50"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-stone-300 text-stone-600 transition hover:bg-stone-50"
               type="button"
               aria-label={`Edit ${subject.name}`}
               title="Edit subject"
               onClick={() => onEdit(subject)}
             >
-              <Edit3 size={13} />
+              <Edit3 size={11} />
             </button>
             <button
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50"
               type="button"
               aria-label={`Delete ${subject.name}`}
               title="Delete subject"
               onClick={() => onDelete(subject._id)}
             >
-              <Trash2 size={13} />
+              <Trash2 size={11} />
             </button>
           </div>
         </div>
@@ -3991,12 +3989,12 @@ function SubjectCard({
 
 function ActionStat({ label, value, hint }) {
   return (
-    <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-2">
-      <p className="text-[10px] font-bold uppercase tracking-wide text-stone-500">
+    <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-1.5">
+      <p className="text-[9px] font-bold uppercase tracking-wide text-stone-500">
         {label}
       </p>
-      <p className="mt-0.5 text-lg font-extrabold text-stone-950">{value}</p>
-      <p className="text-[10px] text-stone-500">{hint}</p>
+      <p className="mt-0.5 text-sm font-extrabold text-stone-950">{value}</p>
+      <p className="text-[9px] text-stone-500">{hint}</p>
     </div>
   );
 }
