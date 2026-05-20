@@ -2,6 +2,12 @@ import mongoose from "mongoose";
 
 const timetableEntrySchema = new mongoose.Schema(
   {
+    userId: {
+      type: String,
+      required: true,
+      trim: true,
+      index: true
+    },
     day: {
       type: String,
       required: true,

@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import express from "express";
 import { connectDB } from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
+import importRoutes from "./routes/importRoutes.js";
 import subjectRoutes from "./routes/subjectRoutes.js";
 import timetableRoutes from "./routes/timetableRoutes.js";
 
@@ -19,11 +20,13 @@ app.get("/", (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/import", importRoutes);
 app.use("/api/subjects", subjectRoutes);
 app.use("/api/timetable", timetableRoutes);
 
 app.use((error, _req, res, _next) => {
-  const statusCode = error.name === "ValidationError" ? 400 : 500;
+  const statusCode =
+    error.statusCode || (error.name === "ValidationError" ? 400 : 500);
   res.status(statusCode).json({
     message: error.message || "Something went wrong"
   });

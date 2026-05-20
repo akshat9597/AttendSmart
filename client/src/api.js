@@ -1,9 +1,22 @@
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001/api";
 
+function getStoredUserId() {
+  try {
+    const savedUser = localStorage.getItem("attendSmartUser");
+    if (!savedUser) return "";
+    const parsedUser = JSON.parse(savedUser);
+    return String(parsedUser?.userId || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 async function request(path, options = {}) {
+  const userId = getStoredUserId();
   const response = await fetch(`${API_URL}${path}`, {
     headers: {
       "Content-Type": "application/json",
+      ...(userId ? { "x-user-id": userId } : {}),
       ...options.headers
     },
     ...options
@@ -69,5 +82,13 @@ export const timetableApi = {
   remove: (id) =>
     request(`/timetable/${id}`, {
       method: "DELETE"
+    })
+};
+
+export const importApi = {
+  setup: (payload) =>
+    request("/import/setup", {
+      method: "POST",
+      body: JSON.stringify(payload)
     })
 };

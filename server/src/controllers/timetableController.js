@@ -1,4 +1,5 @@
 import TimetableEntry from "../models/TimetableEntry.js";
+import { claimLegacyRecordsForDemo, getRequestUserId } from "../utils/requestUser.js";
 
 const dayOrder = {
   Monday: 1,
@@ -20,9 +21,11 @@ function sortEntries(entries) {
   });
 }
 
-export async function getTimetableEntries(_req, res, next) {
+export async function getTimetableEntries(req, res, next) {
   try {
-    const entries = await TimetableEntry.find();
+    const userId = getRequestUserId(req);
+    await claimLegacyRecordsForDemo(TimetableEntry, userId);
+    const entries = await TimetableEntry.find({ userId });
     res.json(sortEntries(entries.map((entry) => entry.toObject())));
   } catch (error) {
     next(error);
@@ -31,7 +34,12 @@ export async function getTimetableEntries(_req, res, next) {
 
 export async function createTimetableEntry(req, res, next) {
   try {
-    const entry = await TimetableEntry.create(req.body);
+    const userId = getRequestUserId(req);
+    const { userId: _ignoredUserId, ...entryData } = req.body;
+    const entry = await TimetableEntry.create({
+      ...entryData,
+      userId
+    });
     res.status(201).json(entry);
   } catch (error) {
     next(error);
@@ -40,10 +48,16 @@ export async function createTimetableEntry(req, res, next) {
 
 export async function updateTimetableEntry(req, res, next) {
   try {
-    const entry = await TimetableEntry.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true
-    });
+    const userId = getRequestUserId(req);
+    const { userId: _ignoredUserId, ...entryData } = req.body;
+    const entry = await TimetableEntry.findOneAndUpdate(
+      { _id: req.params.id, userId },
+      entryData,
+      {
+        new: true,
+        runValidators: true
+      }
+    );
 
     if (!entry) {
       return res.status(404).json({ message: "Timetable entry not found" });
@@ -57,7 +71,11 @@ export async function updateTimetableEntry(req, res, next) {
 
 export async function deleteTimetableEntry(req, res, next) {
   try {
-    const entry = await TimetableEntry.findByIdAndDelete(req.params.id);
+    const userId = getRequestUserId(req);
+    const entry = await TimetableEntry.findOneAndDelete({
+      _id: req.params.id,
+      userId
+    });
 
     if (!entry) {
       return res.status(404).json({ message: "Timetable entry not found" });

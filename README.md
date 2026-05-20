@@ -18,6 +18,7 @@ A full-stack attendance eligibility dashboard for college students. Students can
 - Default minimum required attendance: 75%
 - Login screen with user ID and password
 - Create account flow with email OTP verification
+- First-time AI setup for new accounts: upload a timetable image/PDF and paste attendance details to auto-fill subjects and timetable
 - Status labels: Safe, Warning, Shortage
 - Classes needed to reach the minimum percentage
 - Classes that can be missed while staying above the minimum
@@ -95,6 +96,8 @@ PORT=5001
 MONGODB_URI=mongodb://127.0.0.1:27017/smart_attendance_predictor
 AUTH_USER_ID=student
 AUTH_PASSWORD=attend123
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-pro
 SMTP_HOST=
 SMTP_PORT=587
 SMTP_SECURE=false
@@ -115,6 +118,13 @@ SMTP_FROM=your_email@gmail.com
 ```
 
 If SMTP is blank, account creation still works in dev mode and the OTP is printed in the server terminal.
+
+For AI onboarding import, add your Gemini API key:
+
+```env
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_MODEL=gemini-2.5-pro
+```
 
 4. Install dependencies:
 
@@ -150,6 +160,7 @@ Create Account:
 1. Click `Create` on the login screen.
 2. Enter a user ID, email ID, and password.
 3. Enter the OTP sent to the email. In dev mode, use the OTP shown in the server terminal.
+4. On a brand-new account with no data, use the AI setup card on the dashboard to upload a timetable and paste attendance details.
 
 ## API Endpoints
 
@@ -158,6 +169,7 @@ Create Account:
 | POST | `/api/auth/login` | Login with user ID and password |
 | POST | `/api/auth/register/request-otp` | Send account creation OTP |
 | POST | `/api/auth/register/verify-otp` | Verify OTP and create account |
+| POST | `/api/import/setup` | Use Gemini to import timetable and attendance for the current user |
 | GET | `/api/subjects` | Get all subjects with calculated metrics |
 | POST | `/api/subjects` | Add a subject |
 | PUT | `/api/subjects/:id` | Edit a subject |
@@ -169,4 +181,4 @@ Create Account:
 
 ## Notes
 
-If the frontend cannot reach the backend, it displays the 5 sample subjects in local sample mode so the dashboard can still be viewed.
+If the frontend cannot reach the backend, the demo `student` account still shows sample data in local sample mode so the dashboard can be viewed. Newly created accounts stay empty until they add data.

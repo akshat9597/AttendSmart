@@ -2,6 +2,12 @@ import mongoose from "mongoose";
 
 const subjectSchema = new mongoose.Schema(
   {
+    userId: {
+      type: String,
+      required: true,
+      trim: true,
+      index: true
+    },
     name: {
       type: String,
       required: true,

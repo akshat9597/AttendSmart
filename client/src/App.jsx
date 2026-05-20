@@ -30,6 +30,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   UserMinus,
@@ -38,7 +39,7 @@ import {
   XCircle
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { authApi, subjectApi, timetableApi } from "./api";
+import { authApi, importApi, subjectApi, timetableApi } from "./api";
 import { calculateAttendance, statusFor } from "./utils/attendance";
 
 const emptyForm = {
@@ -206,6 +207,26 @@ const fallbackSubjects = [
   }
 ];
 
+function storageKeyForUser(userId, key) {
+  return `attendSmart:${userId}:${key}`;
+}
+
+function readScopedJson(userId, key, fallbackValue) {
+  if (!userId) return fallbackValue;
+
+  try {
+    const rawValue = localStorage.getItem(storageKeyForUser(userId, key));
+    return rawValue ? JSON.parse(rawValue) : fallbackValue;
+  } catch {
+    return fallbackValue;
+  }
+}
+
+function writeScopedJson(userId, key, value) {
+  if (!userId) return;
+  localStorage.setItem(storageKeyForUser(userId, key), JSON.stringify(value));
+}
+
 function decorateSubject(subject) {
   const metrics =
     subject.attendancePercentage === undefined
@@ -341,10 +362,8 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [activeView, setActiveView] = useState("dashboard");
-  const [dailyClassChoices, setDailyClassChoices] = useState(() => {
-    const savedChoices = localStorage.getItem("attendSmartDailyChoices");
-    return savedChoices ? JSON.parse(savedChoices) : {};
-  });
+  const [dailyClassChoices, setDailyClassChoices] = useState({});
+  const currentUserId = String(user?.userId || "").trim();
 
   function handleLogin(loggedInUser) {
     localStorage.setItem("attendSmartUser", JSON.stringify(loggedInUser));
@@ -354,10 +373,16 @@ function App() {
   function handleLogout() {
     localStorage.removeItem("attendSmartUser");
     setUser(null);
+    setSubjects([]);
     setForm(emptyForm);
     setEditingId(null);
+    setTimetableEntries([]);
     setTimetableForm(emptyTimetableForm);
     setEditingTimetableId(null);
+    setDailyClassChoices({});
+    setMessage("");
+    setTimetableMessage("");
+    setActiveView("dashboard");
   }
 
   const decoratedSubjects = useMemo(
@@ -417,6 +442,12 @@ function App() {
   const prioritySubject = sortedSubjects.find(
     (subject) => subject.status !== "Safe"
   );
+  const isFirstTimeSetup =
+    !!currentUserId &&
+    !loading &&
+    !timetableLoading &&
+    subjects.length === 0 &&
+    timetableEntries.length === 0;
   const visibleSubjects = useMemo(
     () =>
       sortedSubjects.filter((subject) => {
@@ -432,37 +463,95 @@ function App() {
   );
 
   useEffect(() => {
+    if (!currentUserId) {
+      setDailyClassChoices({});
+      return;
+    }
+
+    setDailyClassChoices(readScopedJson(currentUserId, "dailyChoices", {}));
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) {
+      setSubjects([]);
+      setLoading(false);
+      return;
+    }
+
+    let isActive = true;
+    setLoading(true);
+
     async function loadSubjects() {
       try {
         const data = await subjectApi.list();
+        if (!isActive) return;
         setSubjects(data);
+        setApiMode("connected");
+        setMessage("");
       } catch (error) {
-        setSubjects(fallbackSubjects);
+        if (!isActive) return;
         setApiMode("offline");
-        setMessage("Showing sample data. Start the server to save changes.");
+        const savedSubjects = readScopedJson(currentUserId, "subjects", null);
+
+        if (savedSubjects) {
+          setSubjects(savedSubjects);
+          setMessage("Working offline. Changes are stored only in this browser for this account.");
+        } else if (currentUserId === "student") {
+          setSubjects(fallbackSubjects);
+          setMessage("Showing sample data for the demo account. Start the server to save changes.");
+        } else {
+          setSubjects([]);
+          setMessage("This new account starts empty. Connect the server to sync data.");
+        }
       } finally {
-        setLoading(false);
+        if (isActive) {
+          setLoading(false);
+        }
       }
     }
 
     loadSubjects();
-  }, []);
+    return () => {
+      isActive = false;
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
+    if (!currentUserId) {
+      setTimetableEntries([]);
+      setTimetableLoading(false);
+      return;
+    }
+
+    let isActive = true;
+    setTimetableLoading(true);
+
     async function loadTimetable() {
       try {
         const data = await timetableApi.list();
+        if (!isActive) return;
         setTimetableEntries(data);
       } catch (error) {
-        const savedEntries = localStorage.getItem("attendSmartTimetable");
-        setTimetableEntries(savedEntries ? JSON.parse(savedEntries) : []);
+        if (!isActive) return;
+        setTimetableEntries(readScopedJson(currentUserId, "timetable", []));
       } finally {
-        setTimetableLoading(false);
+        if (isActive) {
+          setTimetableLoading(false);
+        }
       }
     }
 
     loadTimetable();
-  }, []);
+    return () => {
+      isActive = false;
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (currentUserId && apiMode === "offline") {
+      writeScopedJson(currentUserId, "subjects", subjects);
+    }
+  }, [apiMode, currentUserId, subjects]);
 
   function updateForm(event) {
     const { name, value } = event.target;
@@ -666,7 +755,7 @@ function App() {
           delete nextChoices[dateKey];
         }
 
-        localStorage.setItem("attendSmartDailyChoices", JSON.stringify(nextChoices));
+        writeScopedJson(currentUserId, "dailyChoices", nextChoices);
         return nextChoices;
       });
     } catch (error) {
@@ -775,7 +864,7 @@ function App() {
           delete nextChoices[dateKey];
         }
 
-        localStorage.setItem("attendSmartDailyChoices", JSON.stringify(nextChoices));
+        writeScopedJson(currentUserId, "dailyChoices", nextChoices);
         return nextChoices;
       });
 
@@ -869,7 +958,7 @@ function App() {
                 entry._id === editingTimetableId ? localEntry : entry
               )
             : [...current, localEntry];
-          localStorage.setItem("attendSmartTimetable", JSON.stringify(next));
+          writeScopedJson(currentUserId, "timetable", next);
           return next;
         });
       } else if (editingTimetableId) {
@@ -914,7 +1003,7 @@ function App() {
       setTimetableEntries((current) => {
         const next = current.filter((entry) => entry._id !== entryId);
         if (apiMode === "offline") {
-          localStorage.setItem("attendSmartTimetable", JSON.stringify(next));
+          writeScopedJson(currentUserId, "timetable", next);
         }
         return next;
       });
@@ -957,7 +1046,7 @@ function App() {
       });
 
       if (apiMode === "offline") {
-        localStorage.setItem("attendSmartTimetable", JSON.stringify(updated));
+        writeScopedJson(currentUserId, "timetable", updated);
       }
 
       return updated;
@@ -1026,7 +1115,7 @@ function App() {
     setTimetableEntries(updatedEntries);
 
     if (apiMode === "offline") {
-      localStorage.setItem("attendSmartTimetable", JSON.stringify(updatedEntries));
+      writeScopedJson(currentUserId, "timetable", updatedEntries);
       return;
     }
 
@@ -1047,6 +1136,32 @@ function App() {
     }
   }
 
+  async function handleAiSetupImport(payload) {
+    setMessage("");
+
+    if (apiMode === "offline") {
+      throw new Error("AI setup import needs the backend server and Gemini API configuration.");
+    }
+
+    const response = await importApi.setup({
+      ...payload,
+      replaceExisting: true
+    });
+
+    setSubjects(response.subjects || []);
+    setTimetableEntries(response.timetableEntries || []);
+    setDailyClassChoices({});
+    writeScopedJson(currentUserId, "dailyChoices", {});
+    setActiveView("dashboard");
+    setMessage(
+      response.warnings?.length
+        ? response.warnings.join(" ")
+        : response.summary || "AI setup imported successfully."
+    );
+
+    return response;
+  }
+
   if (!user) {
     return <LoginScreen onLogin={handleLogin} />;
   }
@@ -1062,8 +1177,9 @@ function App() {
       {activeView === "dashboard" && (
         <DashboardView
           apiMode={apiMode}
-          onAddSubject={() => setActiveView("subjects")}
+          isFirstTimeSetup={isFirstTimeSetup}
           onOpenTimetable={() => setActiveView("timetable")}
+          onSetupImport={handleAiSetupImport}
           prioritySubject={prioritySubject}
           subjectCount={decoratedSubjects.length}
           subjects={decoratedSubjects}
@@ -1089,8 +1205,6 @@ function App() {
           }}
           onDelete={deleteSubject}
           onEdit={startEdit}
-          onMarkAttended={recordClass}
-          onMarkMissed={recordClass}
           onReset={resetForm}
           onSearchChange={setSearchTerm}
           onStatusChange={setStatusFilter}
@@ -1172,6 +1286,7 @@ function AppShell({
   user
 }) {
   const activeItem = menuItems.find((item) => item.id === activeView);
+  const showPageHeader = activeView !== "subjects";
 
   return (
     <main className="min-h-screen w-full overflow-x-hidden bg-[#f7f4ee] text-stone-950">
@@ -1226,30 +1341,32 @@ function AppShell({
         </aside>
 
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-10 border-b border-stone-200 bg-[#f7f4ee]/95 px-3 py-3 backdrop-blur sm:px-5 lg:px-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-stone-500">
-                  {activeItem?.label || "Dashboard"}
-                </p>
-                <h1 className="text-xl font-extrabold text-stone-950 sm:text-2xl">
-                  {activeItem?.label === "Dashboard"
-                    ? "Attendance Dashboard"
-                    : activeItem?.label}
-                </h1>
+          {showPageHeader && (
+            <header className="sticky top-0 z-10 border-b border-stone-200 bg-[#f7f4ee]/95 px-3 py-3 backdrop-blur sm:px-5 lg:px-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                    {activeItem?.label || "Dashboard"}
+                  </p>
+                  <h1 className="text-xl font-extrabold text-stone-950 sm:text-2xl">
+                    {activeItem?.label === "Dashboard"
+                      ? "Attendance Dashboard"
+                      : activeItem?.label}
+                  </h1>
+                </div>
+                <button
+                  className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-bold text-stone-700 shadow-sm transition hover:bg-stone-50 lg:hidden"
+                  type="button"
+                  onClick={onLogout}
+                >
+                  <LogOut size={16} />
+                  Logout
+                </button>
               </div>
-              <button
-                className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-bold text-stone-700 shadow-sm transition hover:bg-stone-50 lg:hidden"
-                type="button"
-                onClick={onLogout}
-              >
-                <LogOut size={16} />
-                Logout
-              </button>
-            </div>
-          </header>
+            </header>
+          )}
 
-          <div className="px-3 py-4 sm:px-5 lg:px-6">{children}</div>
+          <div className={`px-3 ${showPageHeader ? "py-4" : "pt-4 pb-4"} sm:px-5 lg:px-6`}>{children}</div>
         </div>
       </div>
     </main>
@@ -1259,10 +1376,11 @@ function AppShell({
 function DashboardView({
   apiMode,
   dailyClassChoices,
-  onAddSubject,
+  isFirstTimeSetup = false,
   onBulkClassChoice,
   onClassChoice,
   onOpenTimetable,
+  onSetupImport,
   prioritySubject,
   subjectCount,
   subjects,
@@ -1270,12 +1388,6 @@ function DashboardView({
   totals,
   user
 }) {
-  const weakestSubjects = [...subjects]
-    .sort((a, b) => a.attendancePercentage - b.attendancePercentage)
-    .slice(0, 4);
-  const bestSubject = [...subjects].sort(
-    (a, b) => b.attendancePercentage - a.attendancePercentage
-  )[0];
   const classesNeededTotal = subjects.reduce(
     (sum, subject) => sum + (subject.classesNeeded || 0),
     0
@@ -1292,107 +1404,68 @@ function DashboardView({
         : "Low";
 
   return (
-    <div className="space-y-5">
-      <DashboardHeader
-        apiMode={apiMode}
-        bestSubject={bestSubject}
-        prioritySubject={prioritySubject}
-        riskLevel={riskLevel}
-        subjectCount={subjectCount}
-        totals={totals}
-        user={user}
-      />
+    <div className="flex min-h-0 flex-col gap-2.5 lg:h-[calc(100vh-8.75rem)] lg:overflow-hidden">
+      {isFirstTimeSetup && (
+        <FirstTimeSetupCard apiMode={apiMode} onImport={onSetupImport} user={user} />
+      )}
 
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <section className="grid min-h-0 gap-2.5 xl:flex-1 xl:grid-cols-[minmax(0,1.18fr)_minmax(320px,360px)] xl:overflow-hidden">
+        <div className="flex min-h-0 flex-col gap-2.5">
+          <DashboardHeader
+            apiMode={apiMode}
+            compact
+            prioritySubject={prioritySubject}
+            riskLevel={riskLevel}
+            subjectCount={subjectCount}
+            totals={totals}
+            user={user}
+          />
+
+          <section className="grid flex-shrink-0 gap-2 md:grid-cols-2 xl:grid-cols-4">
+            <InsightCard
+              compact
+              icon={ShieldCheck}
+              label="Risk level"
+              value={riskLevel}
+              detail={`${totals.shortage} shortage`}
+            />
+            <InsightCard
+              compact
+              icon={Clock3}
+              label="Classes needed"
+              value={classesNeededTotal}
+              detail="to recover"
+            />
+            <InsightCard
+              compact
+              icon={UserMinus}
+              label="Bunk allowance"
+              value={bunkBank}
+              detail="safe buffer"
+            />
+            <InsightCard
+              compact
+              icon={CheckCircle2}
+              label="Attendance needed"
+              value={prioritySubject ? prioritySubject.name : "All clear"}
+              detail={
+                prioritySubject
+                  ? `${prioritySubject.classesNeeded ?? 0} classes to recover`
+                  : "all subjects are safe"
+              }
+            />
+          </section>
+        </div>
+
         <TodayClassTracker
           choices={dailyClassChoices}
+          compact
           entries={timetableEntries}
           onBulkSelectChoice={onBulkClassChoice}
           onOpenTimetable={onOpenTimetable}
           onSelectChoice={onClassChoice}
+          title="Today's classes"
         />
-        <div className="space-y-5">
-          <FocusPanel prioritySubject={prioritySubject} totals={totals} />
-          <DashboardActionPlan
-            bunkBank={bunkBank}
-            classesNeededTotal={classesNeededTotal}
-            prioritySubject={prioritySubject}
-            riskLevel={riskLevel}
-            totals={totals}
-          />
-          <button
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-teal-700"
-            type="button"
-            onClick={onAddSubject}
-          >
-            <Plus size={18} />
-            Add or update subjects
-          </button>
-        </div>
-      </section>
-
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <InsightCard
-          icon={ShieldCheck}
-          label="Risk level"
-          value={riskLevel}
-          detail={`${totals.safe} safe, ${totals.warning} warning, ${totals.shortage} shortage`}
-        />
-        <InsightCard
-          icon={Clock3}
-          label="Classes needed"
-          value={classesNeededTotal}
-          detail="total upcoming classes to reach targets"
-        />
-        <InsightCard
-          icon={UserMinus}
-          label="Bunk allowance"
-          value={bunkBank}
-          detail="classes you can miss across safe subjects"
-        />
-        <InsightCard
-          icon={CheckCircle2}
-          label="Best subject"
-          value={bestSubject ? bestSubject.name : "None"}
-          detail={
-            bestSubject
-              ? `${formatPercent(bestSubject.attendancePercentage)} attendance`
-              : "add subjects to calculate"
-          }
-        />
-      </section>
-
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <EligibilityBreakdown subjects={subjects} totals={totals} />
-        <PolicyChecklist totals={totals} />
-      </section>
-
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_430px]">
-        <Analytics subjects={subjects} totals={totals} />
-        <DatePlannerView
-          compact
-          subjects={subjects}
-          timetableEntries={timetableEntries}
-        />
-      </section>
-
-      <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">
-              Watchlist
-            </p>
-            <h2 className="text-xl font-bold text-stone-950">
-              Lowest attendance subjects
-            </h2>
-          </div>
-          <AlertTriangle className="text-amber-600" size={22} />
-        </div>
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {weakestSubjects.map((subject) => (
-            <CompactSubjectTile key={subject._id} subject={subject} />
-          ))}
-        </div>
       </section>
     </div>
   );
@@ -1400,7 +1473,7 @@ function DashboardView({
 
 function DashboardHeader({
   apiMode,
-  bestSubject,
+  compact = false,
   prioritySubject,
   riskLevel,
   subjectCount,
@@ -1416,8 +1489,8 @@ function DashboardHeader({
         : "bg-emerald-50 text-emerald-700 ring-emerald-100";
 
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+    <section className={`rounded-lg border border-stone-200 bg-white shadow-sm ${compact ? "p-3" : "p-5 sm:p-6"}`}>
+      <div className={`flex flex-col ${compact ? "gap-2.5 lg:flex-row lg:items-center lg:justify-between" : "gap-5 lg:flex-row lg:items-center lg:justify-between"}`}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <ConnectionPill apiMode={apiMode} />
@@ -1425,50 +1498,53 @@ function DashboardHeader({
               {riskLevel} risk
             </span>
           </div>
-          <h2 className="mt-4 text-2xl font-extrabold text-stone-950 sm:text-3xl">
+          <h2 className={`${compact ? "mt-1.5 text-lg sm:text-xl" : "mt-4 text-2xl sm:text-3xl"} font-extrabold text-stone-950`}>
             Welcome back, {user.userId}
           </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-stone-500">
+          <p className={`${compact ? "mt-1 text-[11px] leading-4 sm:text-xs" : "mt-2 text-sm leading-6"} max-w-2xl text-stone-500`}>
             {prioritySubject
               ? `${prioritySubject.name} is the first subject to recover.`
               : "Your attendance is currently on track across tracked subjects."}
           </p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3 lg:w-[520px]">
+        <div className={`grid ${compact ? "gap-1.5 sm:grid-cols-3 lg:w-[390px]" : "gap-3 sm:grid-cols-3 lg:w-[520px]"}`}>
           <MiniMetric
+            compact={compact}
             icon={CircleGauge}
             label="Overall"
             value={formatPercent(totals.overallPercentage)}
           />
           <MiniMetric
+            compact={compact}
             icon={ShieldCheck}
             label="Safe subjects"
             value={`${totals.safe}/${subjectCount}`}
           />
           <MiniMetric
+            compact={compact}
             icon={BookOpen}
-            label="Best subject"
-            value={bestSubject ? bestSubject.name : "None"}
+            label="Needs attendance"
+            value={prioritySubject ? prioritySubject.name : "All clear"}
           />
         </div>
       </div>
 
-      <div className="mt-5 rounded-lg bg-[#f7f4ee] p-4">
+      <div className={`${compact ? "mt-2.5 p-2.5" : "mt-5 p-4"} rounded-lg bg-[#f7f4ee]`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-bold text-stone-800">
+            <p className={`${compact ? "text-[11px] sm:text-xs" : "text-sm"} font-bold text-stone-800`}>
               {safeOverall ? "Eligibility looks stable" : "Eligibility needs attention"}
             </p>
             <p className="text-xs font-medium text-stone-500">
               Minimum average target is {formatPercent(totals.averageRequired)}
             </p>
           </div>
-          <p className="text-xl font-extrabold text-stone-950">
+          <p className={`${compact ? "text-base" : "text-xl"} font-extrabold text-stone-950`}>
             {totals.attendedClasses}/{totals.totalClasses}
           </p>
         </div>
-        <div className="mt-3 h-3 overflow-hidden rounded-full bg-white">
+        <div className={`${compact ? "mt-2 h-1.5" : "mt-3 h-3"} overflow-hidden rounded-full bg-white`}>
           <div
             className={`h-full rounded-full ${
               safeOverall ? "bg-emerald-500" : "bg-amber-500"
@@ -1476,6 +1552,40 @@ function DashboardHeader({
             style={{ width: `${Math.min(totals.overallPercentage, 100)}%` }}
           />
         </div>
+      </div>
+    </section>
+  );
+}
+
+function DashboardWatchlist({ subjects }) {
+  return (
+    <section className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-stone-200 bg-white p-2.5 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+            Watchlist
+          </p>
+          <h2 className="text-xs font-bold text-stone-950">Lowest attendance</h2>
+        </div>
+        <AlertTriangle className="text-amber-600" size={16} />
+      </div>
+
+      <div className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-auto pr-1">
+        {subjects.map((subject) => (
+          <div className="rounded-lg bg-[#f7f4ee] px-2.5 py-1.5" key={subject._id}>
+            <div className="flex items-center justify-between gap-3">
+              <p className="min-w-0 truncate text-xs font-bold text-stone-950">
+                {subject.name}
+              </p>
+              <span className={`text-[11px] font-bold ${statusStyles[subject.status].text}`}>
+                {formatPercent(subject.attendancePercentage)}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[10px] text-stone-500">
+              Need {subject.classesNeeded ?? 0} more classes
+            </p>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -1490,8 +1600,6 @@ function SubjectsView({
   onClearFilters,
   onDelete,
   onEdit,
-  onMarkAttended,
-  onMarkMissed,
   onReset,
   onSearchChange,
   onStatusChange,
@@ -1504,7 +1612,7 @@ function SubjectsView({
   visibleSubjects
 }) {
   return (
-    <section className="grid w-full gap-4 xl:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
+    <section className="grid w-full gap-3 xl:grid-cols-[270px_minmax(0,1fr)] 2xl:grid-cols-[280px_minmax(0,1fr)]">
       <div className="space-y-4 xl:sticky xl:top-24 xl:self-start">
         <SubjectForm
           form={form}
@@ -1550,8 +1658,6 @@ function SubjectsView({
           onClearFilters={onClearFilters}
           onDelete={onDelete}
           onEdit={onEdit}
-          onMarkAttended={onMarkAttended}
-          onMarkMissed={onMarkMissed}
           sortedSubjects={sortedSubjects}
           visibleSubjects={visibleSubjects}
         />
@@ -2277,8 +2383,6 @@ function SubjectGrid({
   onClearFilters,
   onDelete,
   onEdit,
-  onMarkAttended,
-  onMarkMissed,
   sortedSubjects,
   visibleSubjects
 }) {
@@ -2295,15 +2399,13 @@ function SubjectGrid({
   }
 
   return (
-    <div className="space-y-2.5">
+    <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
       {visibleSubjects.map((subject) => (
         <SubjectCard
           key={subject._id}
           subject={subject}
           onEdit={onEdit}
           onDelete={onDelete}
-          onMarkAttended={onMarkAttended}
-          onMarkMissed={onMarkMissed}
         />
       ))}
     </div>
@@ -2313,6 +2415,8 @@ function SubjectGrid({
 function DashboardActionPlan({
   bunkBank,
   classesNeededTotal,
+  compact = false,
+  onAddSubject,
   prioritySubject,
   riskLevel,
   totals
@@ -2328,35 +2432,36 @@ function DashboardActionPlan({
         `You have ${bunkBank} total missable classes available.`,
         "Keep updating attendance after every class."
       ];
+  const visibleActions = compact ? actions.slice(0, 2) : actions;
 
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <section className={`rounded-lg border border-stone-200 bg-white shadow-sm ${compact ? "p-2.5" : "p-5"}`}>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <p className={`${compact ? "text-xs" : "text-sm"} font-semibold uppercase tracking-wide text-stone-500`}>
             Next actions
           </p>
-          <h2 className="text-xl font-bold text-stone-950">
+          <h2 className={`${compact ? "text-xs" : "text-xl"} font-bold text-stone-950`}>
             {riskLevel === "High" ? "Shortage recovery plan" : "Today's plan"}
           </h2>
         </div>
-        <Sparkles className="text-teal-700" size={22} />
+        <Sparkles className="text-teal-700" size={compact ? 16 : 22} />
       </div>
 
-      <div className="mt-4 space-y-3">
-        {actions.map((action, index) => (
-          <div className="flex gap-3 rounded-lg bg-[#f7f4ee] p-3" key={action}>
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-stone-950 text-xs font-bold text-white">
+      <div className={`${compact ? "mt-2.5 space-y-1" : "mt-4 space-y-3"}`}>
+        {visibleActions.map((action, index) => (
+          <div className={`flex gap-1.5 rounded-lg bg-[#f7f4ee] ${compact ? "p-1.5" : "p-3"}`} key={action}>
+            <span className={`grid shrink-0 place-items-center rounded-full bg-stone-950 text-xs font-bold text-white ${compact ? "h-5 w-5" : "h-7 w-7"}`}>
               {index + 1}
             </span>
-            <p className="text-sm font-medium leading-6 text-stone-700">
+            <p className={`${compact ? "text-[10px] leading-4" : "text-sm leading-6"} font-medium text-stone-700`}>
               {action}
             </p>
           </div>
         ))}
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className={`${compact ? "mt-2.5 gap-1" : "mt-4 gap-3"} grid grid-cols-2`}>
         <ActionStat
           label="Total need"
           value={classesNeededTotal}
@@ -2364,11 +2469,22 @@ function DashboardActionPlan({
         />
         <ActionStat label="Can miss" value={bunkBank} hint="classes" />
       </div>
+
+      {compact && onAddSubject && (
+        <button
+          className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-teal-700"
+          type="button"
+          onClick={onAddSubject}
+        >
+          <Plus size={12} />
+          Add or update subjects
+        </button>
+      )}
     </section>
   );
 }
 
-function EligibilityBreakdown({ subjects, totals }) {
+function EligibilityBreakdown({ compact = false, subjects, totals }) {
   const groups = [
     {
       label: "Safe",
@@ -2391,47 +2507,47 @@ function EligibilityBreakdown({ subjects, totals }) {
   ];
 
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+    <section className={`rounded-lg border border-stone-200 bg-white shadow-sm ${compact ? "p-2.5" : "p-5"}`}>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <p className={`${compact ? "text-xs" : "text-sm"} font-semibold uppercase tracking-wide text-stone-500`}>
             Eligibility breakdown
           </p>
-          <h2 className="text-xl font-bold text-stone-950">
+          <h2 className={`${compact ? "text-xs" : "text-xl"} font-bold text-stone-950`}>
             Subject status summary
           </h2>
         </div>
-        <ListChecks className="text-teal-700" size={22} />
+        <ListChecks className="text-teal-700" size={compact ? 16 : 22} />
       </div>
 
-      <div className="mt-4 grid gap-3 md:grid-cols-3">
+      <div className={`${compact ? "mt-2.5 gap-1.5" : "mt-4 gap-3"} grid md:grid-cols-3`}>
         {groups.map((group) => (
           <div
-            className={`rounded-lg p-4 ring-1 ${group.className}`}
+            className={`rounded-lg ring-1 ${compact ? "p-2" : "p-4"} ${group.className}`}
             key={group.label}
           >
-            <p className="text-3xl font-extrabold">{group.value}</p>
-            <p className="mt-1 text-sm font-bold">{group.label}</p>
+            <p className={`${compact ? "text-lg" : "text-3xl"} font-extrabold`}>{group.value}</p>
+            <p className={`${compact ? "mt-0.5 text-xs" : "mt-1 text-sm"} font-bold`}>{group.label}</p>
             <p className="text-xs font-medium opacity-80">{group.detail}</p>
           </div>
         ))}
       </div>
 
-      <div className="mt-4 rounded-lg bg-[#f7f4ee] p-4">
+      <div className={`${compact ? "mt-2.5 p-2.5" : "mt-4 p-4"} rounded-lg bg-[#f7f4ee]`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-stone-700">
+            <p className={`${compact ? "text-xs" : "text-sm"} font-semibold text-stone-700`}>
               Overall attendance
             </p>
             <p className="text-xs text-stone-500">
               Across {subjects.length} tracked subjects
             </p>
           </div>
-          <p className="text-2xl font-extrabold text-stone-950">
+          <p className={`${compact ? "text-lg" : "text-2xl"} font-extrabold text-stone-950`}>
             {formatPercent(totals.overallPercentage)}
           </p>
         </div>
-        <div className="mt-3 h-3 overflow-hidden rounded-full bg-white">
+        <div className={`${compact ? "mt-2 h-2" : "mt-3 h-3"} overflow-hidden rounded-full bg-white`}>
           <div
             className="h-full rounded-full bg-teal-600"
             style={{ width: `${Math.min(totals.overallPercentage, 100)}%` }}
@@ -2695,6 +2811,7 @@ function CalendarView({
 
 function TodayClassTracker({
   choices,
+  compact = false,
   date = formatDateInput(new Date()),
   entries,
   onBulkSelectChoice,
@@ -2705,52 +2822,57 @@ function TodayClassTracker({
   const dayName = getWeekdayName(date);
   const dateEntries = getEntriesForDate(entries, date);
   const dateChoices = choices[date] || {};
+  const visibleEntries = dateEntries;
 
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+    <section className={`flex min-h-0 flex-col overflow-hidden rounded-lg border border-stone-200 bg-white shadow-sm ${compact ? "p-2.5" : "p-5"}`}>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <p className={`${compact ? "text-xs" : "text-sm"} font-semibold uppercase tracking-wide text-stone-500`}>
             {title}
           </p>
-          <h2 className="text-xl font-bold text-stone-950">
+          <h2 className={`${compact ? "text-sm" : "text-xl"} font-bold text-stone-950`}>
             {formatReadableDate(date)}
           </h2>
         </div>
-        <CalendarCheck2 className="text-teal-700" size={22} />
+        <CalendarCheck2 className="text-teal-700" size={compact ? 18 : 22} />
       </div>
 
-      <div className="mt-4 space-y-3">
+      <div className={`${compact ? "mt-2.5" : "mt-4"} min-h-0 flex-1 space-y-1.5 overflow-auto pr-1`}>
         {dateEntries.length === 0 ? (
-          <p className="rounded-lg bg-[#f7f4ee] p-3 text-sm text-stone-500">
+          <p className={`rounded-lg bg-[#f7f4ee] ${compact ? "p-2 text-xs" : "p-3 text-sm"} text-stone-500`}>
             No classes added for {dayName}.
           </p>
         ) : (
           <>
-            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-3">
+            <div className={`rounded-lg border border-stone-200 bg-[#f7f4ee] ${compact ? "p-1.5" : "p-3"}`}>
               <p className="text-xs font-extrabold uppercase tracking-wide text-stone-500">
                 Quick actions
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className={`${compact ? "mt-1.5 gap-1" : "mt-3 gap-2"} flex flex-wrap`}>
                 <BulkChoiceButton
+                  compact={compact}
                   icon={CheckCircle2}
                   label="All present"
                   onClick={() => onBulkSelectChoice(dateEntries, "attended", date)}
                   tone="emerald"
                 />
                 <BulkChoiceButton
+                  compact={compact}
                   icon={UserMinus}
                   label="All absent"
                   onClick={() => onBulkSelectChoice(dateEntries, "missed", date)}
                   tone="rose"
                 />
                 <BulkChoiceButton
+                  compact={compact}
                   icon={XCircle}
                   label="All classes cancelled"
                   onClick={() => onBulkSelectChoice(dateEntries, "cancelled", date)}
                   tone="amber"
                 />
                 <BulkChoiceButton
+                  compact={compact}
                   icon={RefreshCw}
                   label="All refresh"
                   onClick={() => onBulkSelectChoice(dateEntries, "", date)}
@@ -2759,22 +2881,23 @@ function TodayClassTracker({
               </div>
             </div>
 
-            {dateEntries.map((entry) => (
+            {visibleEntries.map((entry) => (
               <div
-                className="rounded-lg bg-[#f7f4ee] p-3"
+                className={`rounded-lg bg-[#f7f4ee] ${compact ? "p-1.5" : "p-3"}`}
                 key={entry._id}
               >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate font-bold text-stone-950">
+                  <p className={`truncate font-bold text-stone-950 ${compact ? "text-xs" : ""}`}>
                     {entry.subjectName}
                   </p>
                   <p className="text-xs font-medium text-stone-500">
                     {entry.day}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className={`flex shrink-0 items-center ${compact ? "gap-1" : "gap-1.5"}`}>
                   <TodayChoiceButton
+                    compact={compact}
                     active={dateChoices[entry._id] === "attended"}
                     icon={CheckCircle2}
                     label="Attended"
@@ -2782,6 +2905,7 @@ function TodayClassTracker({
                     onClick={() => onSelectChoice(entry, "attended", date)}
                   />
                   <TodayChoiceButton
+                    compact={compact}
                     active={dateChoices[entry._id] === "missed"}
                     icon={UserMinus}
                     label="Missed"
@@ -2789,6 +2913,7 @@ function TodayClassTracker({
                     onClick={() => onSelectChoice(entry, "missed", date)}
                   />
                   <TodayChoiceButton
+                    compact={compact}
                     active={dateChoices[entry._id] === "cancelled"}
                     icon={XCircle}
                     label="Class cancelled"
@@ -2796,6 +2921,7 @@ function TodayClassTracker({
                     onClick={() => onSelectChoice(entry, "cancelled", date)}
                   />
                   <TodayChoiceButton
+                    compact={compact}
                     disabled={!dateChoices[entry._id]}
                     icon={RefreshCw}
                     label="Clear selected choice"
@@ -2811,18 +2937,18 @@ function TodayClassTracker({
       </div>
 
       <button
-        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-stone-300 px-4 py-2.5 text-sm font-bold text-stone-700 transition hover:bg-stone-50"
+        className={`inline-flex w-full items-center justify-center gap-2 rounded-lg border border-stone-300 text-sm font-bold text-stone-700 transition hover:bg-stone-50 ${compact ? "mt-2.5 px-2.5 py-1.5 text-[11px]" : "mt-4 px-4 py-2.5"}`}
         type="button"
         onClick={onOpenTimetable}
       >
-        <CalendarDays size={16} />
+        <CalendarDays size={compact ? 14 : 16} />
         Open weekly timetable
       </button>
     </section>
   );
 }
 
-function BulkChoiceButton({ icon: Icon, label, onClick, tone }) {
+function BulkChoiceButton({ compact = false, icon: Icon, label, onClick, tone }) {
   const tones = {
     emerald: "border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50",
     rose: "border-rose-200 bg-white text-rose-700 hover:bg-rose-50",
@@ -2832,11 +2958,11 @@ function BulkChoiceButton({ icon: Icon, label, onClick, tone }) {
 
   return (
     <button
-      className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold transition ${tones[tone]}`}
+      className={`inline-flex items-center rounded-lg border font-bold transition ${tones[tone]} ${compact ? "gap-1.5 px-2 py-1.5 text-[11px]" : "gap-2 px-3 py-2 text-sm"}`}
       type="button"
       onClick={onClick}
     >
-      <Icon size={16} />
+      <Icon size={compact ? 14 : 16} />
       {label}
     </button>
   );
@@ -2844,6 +2970,7 @@ function BulkChoiceButton({ icon: Icon, label, onClick, tone }) {
 
 function TodayChoiceButton({
   active = false,
+  compact = false,
   disabled = false,
   icon: Icon,
   label,
@@ -2865,14 +2992,14 @@ function TodayChoiceButton({
 
   return (
     <button
-      className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${tones[tone]}`}
+      className={`inline-flex items-center justify-center rounded-lg border transition ${tones[tone]} ${compact ? "h-7 w-7" : "h-9 w-9"}`}
       type="button"
       aria-label={label}
       title={label}
       disabled={disabled}
       onClick={onClick}
     >
-      <Icon size={17} />
+      <Icon size={compact ? 13 : 17} />
     </button>
   );
 }
@@ -2901,17 +3028,17 @@ function CompactSubjectTile({ subject }) {
   );
 }
 
-function InsightCard({ icon: Icon, label, value, detail }) {
+function InsightCard({ compact = false, icon: Icon, label, value, detail }) {
   return (
-    <article className="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
-      <Icon className="text-teal-700" size={22} />
-      <p className="mt-4 text-sm font-semibold uppercase tracking-wide text-stone-500">
+    <article className={`rounded-lg border border-stone-200 bg-white shadow-sm ${compact ? "p-3" : "p-5"}`}>
+      <Icon className="text-teal-700" size={compact ? 18 : 22} />
+      <p className={`${compact ? "mt-2 text-xs" : "mt-4 text-sm"} font-semibold uppercase tracking-wide text-stone-500`}>
         {label}
       </p>
-      <p className="mt-2 truncate text-2xl font-extrabold text-stone-950">
+      <p className={`${compact ? "mt-1 text-lg" : "mt-2 text-2xl"} truncate font-extrabold text-stone-950`}>
         {value}
       </p>
-      <p className="mt-1 text-sm text-stone-500">{detail}</p>
+      <p className={`${compact ? "mt-0.5 text-xs" : "mt-1 text-sm"} text-stone-500`}>{detail}</p>
     </article>
   );
 }
@@ -2965,6 +3092,198 @@ function SubjectToolbar({
         </div>
       </div>
     </div>
+  );
+}
+
+function FirstTimeSetupCard({ apiMode, onImport, user }) {
+  const [notes, setNotes] = useState("");
+  const [overallAttendance, setOverallAttendance] = useState("");
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function fileToPayload(file) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Could not read the selected file."));
+      reader.readAsDataURL(file);
+    });
+
+    const [, base64 = ""] = String(dataUrl).split(",");
+    return {
+      fileName: file.name,
+      mimeType: file.type || "application/octet-stream",
+      data: base64
+    };
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+
+    if (!notes.trim() && !selectedFile) {
+      setError("Add attendance details or upload a timetable file first.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const response = await onImport({
+        notes: notes.trim(),
+        overallAttendance:
+          overallAttendance === "" ? null : Number(overallAttendance),
+        file: selectedFile ? await fileToPayload(selectedFile) : null
+      });
+
+      setNotice(
+        response?.summary
+          ? `${response.summary} Imported ${response.subjects?.length || 0} subjects and ${response.timetableEntries?.length || 0} timetable entries.`
+          : `Imported ${response.subjects?.length || 0} subjects and ${response.timetableEntries?.length || 0} timetable entries.`
+      );
+      setNotes("");
+      setOverallAttendance("");
+      setSelectedFile(null);
+    } catch (importError) {
+      setError(importError.message || "AI setup import failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="max-w-2xl">
+          <p className="text-sm font-semibold uppercase tracking-wide text-teal-700">
+            First-time setup
+          </p>
+          <h2 className="mt-1 text-2xl font-extrabold text-stone-950">
+            Import your timetable and attendance with AI
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-stone-500">
+            Welcome, {user.userId}. Upload a timetable image or PDF, paste your
+            subject attendance details, add your overall attendance if you know it,
+            and the app will build your subjects and weekly timetable for you.
+          </p>
+        </div>
+        <div className="rounded-lg bg-[#f7f4ee] px-3 py-2 text-xs font-bold text-stone-600">
+          Model: Gemini Pro
+        </div>
+      </div>
+
+      <form className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_320px]" onSubmit={handleSubmit}>
+        <div className="space-y-4">
+          <label className="block">
+            <span className="text-sm font-semibold text-stone-700">
+              Attendance details
+            </span>
+            <textarea
+              className="mt-1 min-h-40 w-full rounded-lg border border-stone-300 bg-[#f7f4ee] px-3 py-3 text-sm outline-none transition placeholder:text-stone-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-100"
+              placeholder="Example: DSA 34/40, DBMS 76%, Cyber Security 29/31, overall 77.4%."
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+            <label className="block">
+              <span className="text-sm font-semibold text-stone-700">
+                Upload timetable
+              </span>
+              <label className="mt-1 flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-stone-300 bg-[#f7f4ee] px-3 py-3 transition hover:border-teal-400 hover:bg-white">
+                <span className="min-w-0 truncate text-sm font-medium text-stone-600">
+                  {selectedFile ? selectedFile.name : "Image or PDF"}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-xs font-bold text-stone-700 shadow-sm">
+                  <Upload size={14} />
+                  Choose file
+                </span>
+                <input
+                  className="hidden"
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+                />
+              </label>
+            </label>
+
+            <label className="block">
+              <span className="text-sm font-semibold text-stone-700">
+                Overall attendance
+              </span>
+              <div className="relative mt-1">
+                <input
+                  className="w-full rounded-lg border border-stone-300 bg-[#f7f4ee] px-3 py-3 pr-10 text-sm outline-none transition focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-100"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  placeholder="77.4"
+                  value={overallAttendance}
+                  onChange={(event) => setOverallAttendance(event.target.value)}
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-stone-400">
+                  %
+                </span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-4">
+            <div className="flex items-center gap-3">
+              <span className="rounded-lg bg-stone-950 p-2 text-teal-200">
+                <Sparkles size={18} />
+              </span>
+              <div>
+                <p className="font-bold text-stone-950">What the importer will do</p>
+                <p className="text-xs text-stone-500">
+                  Build subjects, percentages, and your weekly timetable.
+                </p>
+              </div>
+            </div>
+            <ul className="mt-3 space-y-2 text-sm text-stone-600">
+              <li>Extract subject names from your upload and notes.</li>
+              <li>Set attendance values using counts when available.</li>
+              <li>Create timetable days in the same class order it reads.</li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border border-stone-200 bg-white p-4">
+            <p className="text-sm font-bold text-stone-950">Status</p>
+            <p className="mt-1 text-sm text-stone-500">
+              {apiMode === "offline"
+                ? "Backend is offline, so AI import is unavailable right now."
+                : "Ready to import into this account."}
+            </p>
+            {notice && (
+              <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+                {notice}
+              </p>
+            )}
+            {error && (
+              <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-800 ring-1 ring-rose-100">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <button
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-60"
+            type="submit"
+            disabled={loading || apiMode === "offline"}
+          >
+            {loading ? <RefreshCw className="animate-spin" size={18} /> : <Sparkles size={18} />}
+            {loading ? "Importing with Gemini" : "Import with Gemini Pro"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -3458,12 +3777,12 @@ function ConnectionPill({ apiMode }) {
   );
 }
 
-function MiniMetric({ icon: Icon, label, value }) {
+function MiniMetric({ compact = false, icon: Icon, label, value }) {
   return (
-    <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-4">
-      <Icon className="text-teal-700" size={20} />
-      <p className="mt-3 text-sm font-medium text-stone-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold text-stone-950">{value}</p>
+    <div className={`rounded-lg border border-stone-200 bg-[#f7f4ee] ${compact ? "p-2.5" : "p-4"}`}>
+      <Icon className="text-teal-700" size={compact ? 16 : 20} />
+      <p className={`${compact ? "mt-1.5 text-xs" : "mt-3 text-sm"} font-medium text-stone-500`}>{label}</p>
+      <p className={`${compact ? "mt-0.5 text-lg" : "mt-1 text-2xl"} font-bold text-stone-950`}>{value}</p>
     </div>
   );
 }
@@ -3689,25 +4008,25 @@ function NumberInput({ label, name, value, onChange, min = 0, max, suffix }) {
   );
 }
 
-function FocusPanel({ prioritySubject, totals }) {
+function FocusPanel({ compact = false, prioritySubject, totals }) {
   return (
-    <section className="rounded-lg border border-stone-200 bg-stone-950 p-5 text-white shadow-soft">
+    <section className={`rounded-lg border border-stone-200 bg-stone-950 text-white shadow-soft ${compact ? "p-3" : "p-5"}`}>
       <div className="flex items-center gap-3">
-        <span className="rounded-lg bg-white/10 p-2 text-teal-200">
-          <Sparkles size={19} />
+        <span className={`rounded-lg bg-white/10 text-teal-200 ${compact ? "p-1.5" : "p-2"}`}>
+          <Sparkles size={compact ? 16 : 19} />
         </span>
         <div>
-          <h2 className="text-lg font-bold">Today&apos;s focus</h2>
-          <p className="text-sm text-stone-300">A quick action plan from your data.</p>
+          <h2 className={`${compact ? "text-sm" : "text-lg"} font-bold`}>Today&apos;s focus</h2>
+          <p className={`${compact ? "text-xs" : "text-sm"} text-stone-300`}>A quick action plan from your data.</p>
         </div>
       </div>
 
-      <div className="mt-5 rounded-lg border border-white/10 bg-white/5 p-4">
+      <div className={`${compact ? "mt-3 p-2.5" : "mt-5 p-4"} rounded-lg border border-white/10 bg-white/5`}>
         {prioritySubject ? (
           <>
-            <p className="text-sm font-medium text-stone-300">Start with</p>
-            <p className="mt-1 text-xl font-bold">{prioritySubject.name}</p>
-            <p className="mt-3 text-sm leading-6 text-stone-300">
+            <p className={`${compact ? "text-xs" : "text-sm"} font-medium text-stone-300`}>Start with</p>
+            <p className={`${compact ? "mt-1 text-base" : "mt-1 text-xl"} font-bold`}>{prioritySubject.name}</p>
+            <p className={`${compact ? "mt-2 text-xs leading-4" : "mt-3 text-sm leading-6"} text-stone-300`}>
               Current attendance is {formatPercent(prioritySubject.attendancePercentage)}.
               Attend {prioritySubject.classesNeeded ?? "more"} class
               {prioritySubject.classesNeeded === 1 ? "" : "es"} to cross{" "}
@@ -3716,8 +4035,8 @@ function FocusPanel({ prioritySubject, totals }) {
           </>
         ) : (
           <>
-            <p className="text-xl font-bold">All subjects are safe.</p>
-            <p className="mt-3 text-sm leading-6 text-stone-300">
+            <p className={`${compact ? "text-base" : "text-xl"} font-bold`}>All subjects are safe.</p>
+            <p className={`${compact ? "mt-2 text-xs leading-4" : "mt-3 text-sm leading-6"} text-stone-300`}>
               Overall attendance is {formatPercent(totals.overallPercentage)}.
               Keep updating classes after each day.
             </p>
@@ -3728,9 +4047,10 @@ function FocusPanel({ prioritySubject, totals }) {
   );
 }
 
-function Analytics({ subjects, totals }) {
+function Analytics({ compact = false, subjects, totals }) {
   const maxTotal = Math.max(...subjects.map((subject) => subject.totalClasses), 1);
-  const chartRows = subjects.slice(0, 6);
+  const chartRows = subjects.slice(0, compact ? 5 : 6);
+  const compactRows = subjects.slice(0, 4);
   const statusData = [
     { label: "Safe", value: totals.safe, color: "bg-emerald-500" },
     { label: "Warning", value: totals.warning, color: "bg-amber-500" },
@@ -3738,78 +4058,78 @@ function Analytics({ subjects, totals }) {
   ];
 
   return (
-    <section className="min-w-0 rounded-lg border border-stone-200 bg-white p-4 shadow-soft sm:p-5">
-      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+    <section className={`min-w-0 rounded-lg border border-stone-200 bg-white shadow-soft ${compact ? "flex h-full min-h-0 flex-col p-3" : "p-4 sm:p-5"}`}>
+      <div className={`flex flex-col md:flex-row md:items-start md:justify-between ${compact ? "gap-2" : "gap-4"}`}>
         <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <p className={`${compact ? "text-xs" : "text-sm"} font-semibold uppercase tracking-wide text-stone-500`}>
             Analytics
           </p>
-          <h2 className="mt-1 text-2xl font-bold text-stone-950">
+          <h2 className={`${compact ? "mt-0.5 text-base" : "mt-1 text-2xl"} font-bold text-stone-950`}>
             Attendance health overview
           </h2>
         </div>
-        <div className="rounded-lg bg-[#f7f4ee] p-2 text-teal-700">
-          <BarChart3 size={22} />
+        <div className={`rounded-lg bg-[#f7f4ee] text-teal-700 ${compact ? "p-1.5" : "p-2"}`}>
+          <BarChart3 size={compact ? 18 : 22} />
         </div>
       </div>
 
-      <div className="mt-5 grid min-w-0 gap-4 lg:grid-cols-[0.9fr_minmax(0,1.1fr)]">
-        <div className="rounded-lg border border-stone-200 bg-[#fffaf2] p-4">
+      <div className={`${compact ? "mt-3 flex-1 gap-3 overflow-hidden" : "mt-5 gap-4"} grid min-w-0 ${compact ? "min-h-0 lg:grid-cols-[0.85fr_minmax(0,1.15fr)]" : "lg:grid-cols-[0.9fr_minmax(0,1.1fr)]"}`}>
+        <div className={`rounded-lg border border-stone-200 bg-[#fffaf2] ${compact ? "p-3" : "p-4"}`}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-semibold text-stone-500">Overall</p>
-              <p className="mt-1 text-3xl font-extrabold text-stone-950">
+              <p className={`${compact ? "text-xs" : "text-sm"} font-semibold text-stone-500`}>Overall</p>
+              <p className={`${compact ? "mt-0.5 text-2xl" : "mt-1 text-3xl"} font-extrabold text-stone-950`}>
                 {formatPercent(totals.overallPercentage)}
               </p>
             </div>
-            <ProgressRing percentage={totals.overallPercentage} label="Score" />
+            <ProgressRing percentage={totals.overallPercentage} label="Score" size={compact ? "normal" : "large"} />
           </div>
-          <div className="mt-5 grid grid-cols-3 gap-2">
+          <div className={`${compact ? "mt-3 gap-1.5" : "mt-5 gap-2"} grid grid-cols-3`}>
             {statusData.map((item) => (
-              <div className="rounded-lg bg-white p-3 text-center" key={item.label}>
+              <div className={`rounded-lg bg-white text-center ${compact ? "p-2" : "p-3"}`} key={item.label}>
                 <div
                   className={`mx-auto mb-2 h-2 w-8 rounded-full ${item.color}`}
                 />
-                <p className="text-xl font-bold text-stone-950">{item.value}</p>
+                <p className={`${compact ? "text-base" : "text-xl"} font-bold text-stone-950`}>{item.value}</p>
                 <p className="text-xs font-medium text-stone-500">{item.label}</p>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="rounded-lg border border-stone-200 p-4">
-          <div className="mb-4 flex items-center justify-between gap-3">
+        <div className={`rounded-lg border border-stone-200 ${compact ? "flex min-h-0 flex-col p-3" : "p-4"}`}>
+          <div className={`${compact ? "mb-2" : "mb-4"} flex items-center justify-between gap-3`}>
             <div>
-              <p className="text-sm font-semibold text-stone-700">
+              <p className={`${compact ? "text-xs" : "text-sm"} font-semibold text-stone-700`}>
                 Subject comparison
               </p>
               <p className="text-xs text-stone-500">Teal is attended, gray is conducted.</p>
             </div>
-            <Activity className="text-teal-700" size={20} />
+            <Activity className="text-teal-700" size={compact ? 16 : 20} />
           </div>
 
-          <div className="flex h-48 max-w-full items-end gap-3 overflow-x-auto pb-1">
+          <div className={`flex max-w-full items-end overflow-x-auto pb-1 ${compact ? "h-32 gap-2" : "h-48 gap-3"}`}>
             {chartRows.map((subject) => (
               <div
-                className="flex h-full min-w-16 flex-1 flex-col items-center justify-end gap-2"
+                className={`flex h-full flex-1 flex-col items-center justify-end ${compact ? "min-w-12 gap-1.5" : "min-w-16 gap-2"}`}
                 key={subject._id}
                 title={`${subject.name}: ${subject.attendedClasses}/${subject.totalClasses}`}
               >
-                <div className="flex h-32 w-full items-end justify-center gap-1 rounded-lg bg-stone-50 px-2 pb-2">
+                <div className={`flex w-full items-end justify-center gap-1 rounded-lg bg-stone-50 ${compact ? "h-24 px-1.5 pb-1.5" : "h-32 px-2 pb-2"}`}>
                   <div
-                    className="w-4 rounded-t bg-teal-500"
+                    className={`${compact ? "w-3" : "w-4"} rounded-t bg-teal-500`}
                     style={{
                       height: `${Math.max((subject.attendedClasses / maxTotal) * 104, 8)}px`
                     }}
                   />
                   <div
-                    className="w-4 rounded-t bg-stone-300"
+                    className={`${compact ? "w-3" : "w-4"} rounded-t bg-stone-300`}
                     style={{
                       height: `${Math.max((subject.totalClasses / maxTotal) * 104, 8)}px`
                     }}
                   />
                 </div>
-                <span className="w-full truncate text-center text-xs font-semibold text-stone-500">
+                <span className={`w-full truncate text-center font-semibold text-stone-500 ${compact ? "text-[10px]" : "text-xs"}`}>
                   {subject.name}
                 </span>
               </div>
@@ -3818,11 +4138,34 @@ function Analytics({ subjects, totals }) {
         </div>
       </div>
 
-      <div className="mt-4 space-y-3">
-        {subjects.map((subject) => (
-          <CompactProgress key={subject._id} subject={subject} />
-        ))}
-      </div>
+      {compact ? (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {compactRows.map((subject) => (
+            <div className="rounded-lg bg-[#f7f4ee] px-2.5 py-2" key={subject._id}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 truncate text-[11px] font-bold text-stone-700">
+                  {subject.name}
+                </p>
+                <span className={`shrink-0 text-[11px] font-bold ${statusStyles[subject.status].text}`}>
+                  {formatPercent(subject.attendancePercentage)}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white">
+                <div
+                  className={`h-full ${statusStyles[subject.status].bar}`}
+                  style={{ width: `${Math.min(subject.attendancePercentage, 100)}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-4 space-y-3">
+          {subjects.map((subject) => (
+            <CompactProgress key={subject._id} subject={subject} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -3855,9 +4198,7 @@ function CompactProgress({ subject }) {
 function SubjectCard({
   subject,
   onEdit,
-  onDelete,
-  onMarkAttended,
-  onMarkMissed
+  onDelete
 }) {
   const StatusIcon = statusStyles[subject.status].icon;
   const missedClasses = Number(subject.totalClasses) - Number(subject.attendedClasses);
@@ -3866,16 +4207,16 @@ function SubjectCard({
     <article
       className={`overflow-hidden rounded-lg border ${statusStyles[subject.status].border} bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-soft`}
     >
-      <div className="grid gap-2.5 p-2.5 md:grid-cols-[74px_minmax(0,1fr)_118px] md:items-center">
-        <div className="flex items-stretch gap-1.5">
+      <div className="grid gap-2 p-2 sm:grid-cols-[64px_minmax(0,1fr)_56px] sm:items-start">
+        <div className="flex items-stretch gap-1">
           <div className={`w-1 rounded-full ${statusStyles[subject.status].bar}`} />
-          <div className="grid min-h-[64px] w-full max-w-[66px] place-items-center rounded-lg bg-[#f7f4ee] px-1.5 py-2 text-center">
+          <div className="grid min-h-[56px] w-full max-w-[58px] place-items-center rounded-lg bg-[#f7f4ee] px-1 py-1.5 text-center">
             <div>
-              <p className={`text-lg font-extrabold ${statusStyles[subject.status].text}`}>
+              <p className={`text-base font-extrabold ${statusStyles[subject.status].text}`}>
                 {Number(subject.attendancePercentage || 0).toFixed(1)}
               </p>
-              <div className="mx-auto mt-0.5 h-0.5 w-8 rounded-full bg-stone-300" />
-              <p className="mt-0.5 text-base font-extrabold text-stone-950">
+              <div className="mx-auto mt-0.5 h-0.5 w-6 rounded-full bg-stone-300" />
+              <p className="mt-0.5 text-sm font-extrabold text-stone-950">
                 {subject.requiredPercentage}
               </p>
             </div>
@@ -3885,10 +4226,10 @@ function SubjectCard({
         <div className="min-w-0">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <h3 className="truncate text-sm font-bold text-stone-950 sm:text-base">
+              <h3 className="truncate text-sm font-bold text-stone-950">
                 {subject.name}
               </h3>
-              <p className="mt-0.5 text-xs font-medium text-stone-700 sm:text-sm">
+              <p className="mt-0.5 text-[11px] font-medium leading-4 text-stone-700">
                 {subject.status === "Safe"
                   ? `can miss ${subject.classesCanBunk} lecture${
                       Number(subject.classesCanBunk) === 1 ? "" : "s"
@@ -3899,71 +4240,56 @@ function SubjectCard({
                         Number(subject.classesNeeded) === 1 ? "" : "s"
                       }`}
               </p>
-              <p className="mt-1.5 text-[11px] text-stone-500 sm:text-xs">
-                Att: {subject.attendedClasses}{" "}
-                <span className="mx-0.5 text-stone-300">|</span>
-                Miss: {missedClasses}{" "}
-                <span className="mx-0.5 text-stone-300">|</span>
-                Total: {subject.totalClasses}{" "}
-                <span className="mx-0.5 text-stone-300">|</span>
-                Target: {subject.requiredPercentage}%
-              </p>
             </div>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${statusStyles[subject.status].badge}`}
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold ring-1 ${statusStyles[subject.status].badge}`}
             >
-              <StatusIcon size={11} />
+              <StatusIcon size={10} />
               {subject.status}
             </span>
           </div>
 
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100">
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-stone-100">
             <div
               className={`h-full rounded-full ${statusStyles[subject.status].bar}`}
               style={{ width: `${Math.min(subject.attendancePercentage, 100)}%` }}
             />
           </div>
 
-          <div className="mt-2 grid grid-cols-3 gap-1">
-            <ActionStat
-              label="Attend next"
-              value={subject.classesNeeded === null ? "N/A" : subject.classesNeeded}
-              hint="to be safe"
-            />
-            <ActionStat label="Can miss" value={subject.classesCanBunk} hint="and stay safe" />
-            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] p-1.5">
-              <p className="text-[9px] font-bold uppercase tracking-wide text-stone-500">
-                Gap
+          <div className="mt-1.5 grid grid-cols-3 gap-1 text-[10px]">
+            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] px-1.5 py-1">
+              <p className="font-bold uppercase tracking-wide text-stone-500">Stats</p>
+              <p className="mt-0.5 font-semibold text-stone-700">
+                {subject.attendedClasses}/{subject.totalClasses}
               </p>
-              <p className={`mt-0.5 text-sm font-extrabold ${statusStyles[subject.status].text}`}>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] px-1.5 py-1">
+              <p className="font-bold uppercase tracking-wide text-stone-500">Need</p>
+              <p className="mt-0.5 font-semibold text-stone-700">
+                {subject.classesNeeded === null ? "N/A" : subject.classesNeeded}
+              </p>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-[#f7f4ee] px-1.5 py-1">
+              <p className="font-bold uppercase tracking-wide text-stone-500">Gap</p>
+              <p className={`mt-0.5 font-extrabold ${statusStyles[subject.status].text}`}>
                 {subject.gap >= 0 ? "+" : ""}
                 {subject.gap.toFixed(1)}%
               </p>
-              <p className="text-[9px] text-stone-500">from target</p>
             </div>
           </div>
+
+          <p className="mt-1 text-[10px] text-stone-500">
+            Miss: {missedClasses}
+            <span className="mx-1 text-stone-300">|</span>
+            Can miss: {subject.classesCanBunk}
+            <span className="mx-1 text-stone-300">|</span>
+            Target: {subject.requiredPercentage}%
+          </p>
         </div>
 
-        <div className="grid gap-1 md:justify-self-end">
-          <button
-            className="inline-flex min-w-[108px] items-center justify-center gap-1 rounded-lg bg-teal-600 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-teal-700"
-            type="button"
-            onClick={() => onMarkAttended(subject, true)}
-          >
-            <UserCheck size={11} />
-            Attended
-          </button>
-          <button
-            className="inline-flex min-w-[108px] items-center justify-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-[10px] font-bold text-stone-700 transition hover:bg-stone-50"
-            type="button"
-            onClick={() => onMarkMissed(subject, false)}
-          >
-            <UserMinus size={11} />
-            Missed
-          </button>
-          <div className="flex justify-end gap-1">
+        <div className="flex items-start justify-end gap-1 sm:flex-col sm:justify-self-end">
             <button
-              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-stone-300 text-stone-600 transition hover:bg-stone-50"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-stone-300 text-stone-600 transition hover:bg-stone-50"
               type="button"
               aria-label={`Edit ${subject.name}`}
               title="Edit subject"
@@ -3972,7 +4298,7 @@ function SubjectCard({
               <Edit3 size={11} />
             </button>
             <button
-              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50"
               type="button"
               aria-label={`Delete ${subject.name}`}
               title="Delete subject"
@@ -3980,7 +4306,6 @@ function SubjectCard({
             >
               <Trash2 size={11} />
             </button>
-          </div>
         </div>
       </div>
     </article>
